@@ -1,0 +1,142 @@
+package com.gps_logger.gps_logger
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/** Foreground service that logs the position every second, independent of the UI. */
+class LocationService : Service() {
+
+    private lateinit var fusedLocationClient: FusedLocationProviderClient
+    private lateinit var wakeLock: PowerManager.WakeLock
+
+    private val locationCallback = object : LocationCallback() {
+        override fun onLocationResult(result: LocationResult) {
+            for (location in result.locations) {
+                Log.i(
+                    TAG,
+                    "lat=${location.latitude} lon=${location.longitude} " +
+                        "accuracy=${location.accuracy}m altitude=${location.altitude}m " +
+                        "speed=${location.speed}m/s time=${location.time}"
+                )
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
+        // Keeps the CPU awake so updates still arrive every second with the screen off.
+        wakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "gps_logger:location")
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (_isRunning.value) return START_STICKY
+
+        try {
+            startForeground(
+                NOTIFICATION_ID,
+                createNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            )
+            startLocationUpdates()
+        } catch (e: RuntimeException) {
+            // SecurityException: location permission is missing, or Android restarted us in the
+            // background, where location access is not allowed.
+            // ForegroundServiceStartNotAllowedException: background start was refused.
+            Log.e(TAG, "Could not start location logging", e)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
+
+    // The permission is requested in MainActivity; a SecurityException is handled by the caller.
+    // The wake lock has no timeout on purpose: it is held until the user stops logging.
+    @SuppressLint("MissingPermission", "WakelockTimeout")
+    private fun startLocationUpdates() {
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, INTERVAL_MS)
+            .setMinUpdateIntervalMillis(INTERVAL_MS)
+            .build()
+        fusedLocationClient
+            .requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+            .addOnFailureListener { e ->
+                Log.e(TAG, "Requesting location updates failed", e)
+                stopSelf()
+            }
+        wakeLock.acquire()
+        _isRunning.value = true
+        Log.i(TAG, "Location logging started")
+    }
+
+    override fun onDestroy() {
+        fusedLocationClient.removeLocationUpdates(locationCallback)
+        if (wakeLock.isHeld) wakeLock.release()
+        _isRunning.value = false
+        Log.i(TAG, "Location logging stopped")
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    private fun createNotification(): Notification {
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.channel_name),
+                NotificationManager.IMPORTANCE_LOW
+            )
+        )
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE
+        )
+        return Notification.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_location)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentIntent(openApp)
+            .setOngoing(true)
+            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    companion object {
+        private const val TAG = "GpsLogger"
+        private const val CHANNEL_ID = "location"
+        private const val NOTIFICATION_ID = 1
+        private const val INTERVAL_MS = 1000L
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        fun start(context: Context) {
+            context.startForegroundService(Intent(context, LocationService::class.java))
+        }
+
+        fun stop(context: Context) {
+            context.stopService(Intent(context, LocationService::class.java))
+        }
+    }
+}

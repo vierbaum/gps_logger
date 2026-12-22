@@ -1,0 +1,10 @@
+<resources>
+    <string name="app_name">gps_logger</string>
+    <string name="channel_name">Location logging</string>
+    <string name="notification_title">Logging GPS position</string>
+    <string name="start">Start logging</string>
+    <string name="stop">Stop logging</string>
+    <string name="status_running">Logging location every second</string>
+    <string name="status_stopped">Not logging</string>
+    <string name="permission_needed">Precise location permission is required. If no dialog appears, grant it in the app settings.</string>
+</resources>
