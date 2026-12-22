@@ -11,4 +11,7 @@
     <string name="background_text">Choose \"%1$s\" on the next screen so logging can resume by itself if Android stops the app.</string>
     <string name="background_continue">Continue</string>
     <string name="background_skip">Not now</string>
+    <string name="nothing_saved">No position saved yet</string>
+    <string name="last_saved">Last saved position:\n%1$s\n%2$s</string>
+    <string name="last_discarded">Later update discarded (exclusion):\n%1$s</string>
 </resources>

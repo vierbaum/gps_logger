@@ -20,6 +20,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.gps_logger.gps_logger.ui.theme.Gps_loggerTheme
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,6 +66,9 @@ private fun Context.hasPermission(permission: String) =
 fun LoggerScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val isRunning by LocationService.isRunning.collectAsState()
+    val lastSaved by LocationService.lastSaved.collectAsState()
+    val lastDiscardedAt by LocationService.lastDiscardedAt.collectAsState()
+    LaunchedEffect(Unit) { LocationService.restoreLastSaved(context) }
     var permissionDenied by remember { mutableStateOf(false) }
     var showBackgroundDialog by remember { mutableStateOf(false) }
 
@@ -139,6 +148,7 @@ fun LoggerScreen(modifier: Modifier = Modifier) {
         ) {
             Text(stringResource(if (isRunning) R.string.stop else R.string.start))
         }
+        LastUpdate(lastSaved, lastDiscardedAt)
         if (permissionDenied) {
             Text(
                 text = stringResource(R.string.permission_needed),
@@ -148,3 +158,31 @@ fun LoggerScreen(modifier: Modifier = Modifier) {
         }
     }
 }
+
+@Composable
+private fun LastUpdate(lastSaved: SavedPosition?, lastDiscardedAt: Long?) {
+    Text(
+        text = if (lastSaved == null) {
+            stringResource(R.string.nothing_saved)
+        } else {
+            stringResource(
+                R.string.last_saved,
+                String.format(Locale.US, "%.6f, %.6f", lastSaved.latitude, lastSaved.longitude),
+                formatTime(lastSaved.timeMillis)
+            )
+        },
+        textAlign = TextAlign.Center
+    )
+    if (lastDiscardedAt != null && (lastSaved == null || lastDiscardedAt > lastSaved.timeMillis)) {
+        Text(
+            text = stringResource(R.string.last_discarded, formatTime(lastDiscardedAt)),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/** Date and time in the phone's timezone and language. */
+private fun formatTime(timeMillis: Long): String =
+    DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
+        .withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochMilli(timeMillis))

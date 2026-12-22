@@ -20,9 +20,11 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import java.io.FileNotFoundException
 import java.io.IOException
 
@@ -42,6 +44,7 @@ class LocationService : Service() {
             for (location in result.locations) {
                 if (exclusions.any { it.contains(location.latitude, location.longitude) }) {
                     Log.i(TAG, "Location discarded: inside an exclusion")
+                    _lastDiscardedAt.value = System.currentTimeMillis()
                     continue
                 }
                 Log.i(
@@ -56,15 +59,17 @@ class LocationService : Service() {
     }
 
     private fun save(location: Location) {
+        val now = System.currentTimeMillis()
         try {
             csvLogger.append(
-                timeMillis = System.currentTimeMillis(),
+                timeMillis = now,
                 latitude = location.latitude,
                 longitude = location.longitude,
                 altitude = if (location.hasAltitude()) location.altitude else null,
                 accuracy = if (location.hasAccuracy()) location.accuracy else null,
                 velocity = if (location.hasSpeed()) location.speed else null
             )
+            _lastSaved.value = SavedPosition(now, location.latitude, location.longitude)
         } catch (e: IOException) {
             // Keep running, so logging continues once e.g. storage space is available again.
             Log.e(TAG, "Could not save location", e)
@@ -80,8 +85,7 @@ class LocationService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        // App-specific external storage: needs no permission and is readable with adb.
-        csvLogger = CsvLogger(getExternalFilesDir(null) ?: filesDir)
+        csvLogger = CsvLogger.create(this)
         exclusions = loadExclusions()
         locationThread.start()
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
@@ -171,6 +175,22 @@ class LocationService : Service() {
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
+
+        private val _lastSaved = MutableStateFlow<SavedPosition?>(null)
+        val lastSaved: StateFlow<SavedPosition?> = _lastSaved.asStateFlow()
+
+        private val _lastDiscardedAt = MutableStateFlow<Long?>(null)
+        val lastDiscardedAt: StateFlow<Long?> = _lastDiscardedAt.asStateFlow()
+
+        /** Loads the last position from the CSV files, unless this process already saved one. */
+        suspend fun restoreLastSaved(context: Context) = withContext(Dispatchers.IO) {
+            if (_lastSaved.value != null) return@withContext
+            try {
+                _lastSaved.compareAndSet(null, CsvLogger.create(context).readLast())
+            } catch (e: IOException) {
+                Log.e(TAG, "Could not read the last position", e)
+            }
+        }
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, LocationService::class.java))
