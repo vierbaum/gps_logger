@@ -7,4 +7,8 @@
     <string name="status_running">Logging location every second</string>
     <string name="status_stopped">Not logging</string>
     <string name="permission_needed">Precise location permission is required. If no dialog appears, grant it in the app settings.</string>
+    <string name="background_title">Allow background location</string>
+    <string name="background_text">Choose \"%1$s\" on the next screen so logging can resume by itself if Android stops the app.</string>
+    <string name="background_continue">Continue</string>
+    <string name="background_skip">Not now</string>
 </resources>

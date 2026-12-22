@@ -1,6 +1,7 @@
 package com.gps_logger.gps_logger
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -12,10 +13,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,21 +53,74 @@ private val PERMISSIONS = arrayOf(
     Manifest.permission.POST_NOTIFICATIONS
 )
 
+private fun Context.hasPermission(permission: String) =
+    checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
 @Composable
 fun LoggerScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val isRunning by LocationService.isRunning.collectAsState()
     var permissionDenied by remember { mutableStateOf(false) }
+    var showBackgroundDialog by remember { mutableStateOf(false) }
+
+    // Background location only lets Android restart the service after killing it, so logging
+    // starts whether or not it was granted.
+    val backgroundLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) {
+        LocationService.start(context)
+    }
 
     // Already granted permissions are returned immediately without showing a dialog.
     // Logging also works without the notification permission, so only location is checked.
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
-        val granted = context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
+        val granted = context.hasPermission(Manifest.permission.ACCESS_FINE_LOCATION)
         permissionDenied = !granted
-        if (granted) LocationService.start(context)
+        if (granted) {
+            // Android requires background location to be requested separately, after this one.
+            if (context.hasPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION)) {
+                LocationService.start(context)
+            } else {
+                showBackgroundDialog = true
+            }
+        }
+    }
+
+    if (showBackgroundDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackgroundDialog = false },
+            title = { Text(stringResource(R.string.background_title)) },
+            text = {
+                Text(
+                    stringResource(
+                        R.string.background_text,
+                        context.packageManager.backgroundPermissionOptionLabel
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showBackgroundDialog = false
+                        backgroundLauncher.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+                    }
+                ) {
+                    Text(stringResource(R.string.background_continue))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showBackgroundDialog = false
+                        LocationService.start(context)
+                    }
+                ) {
+                    Text(stringResource(R.string.background_skip))
+                }
+            }
+        )
     }
 
     Column(

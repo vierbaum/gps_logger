@@ -62,7 +62,7 @@ class LocationService : Service() {
             startLocationUpdates()
         } catch (e: RuntimeException) {
             // SecurityException: location permission is missing, or Android restarted us in the
-            // background, where location access is not allowed.
+            // background without ACCESS_BACKGROUND_LOCATION.
             // ForegroundServiceStartNotAllowedException: background start was refused.
             Log.e(TAG, "Could not start location logging", e)
             stopSelf()
