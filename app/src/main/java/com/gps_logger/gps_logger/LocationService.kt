@@ -9,8 +9,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.location.Location
+import android.os.HandlerThread
 import android.os.IBinder
-import android.os.Looper
 import android.os.PowerManager
 import android.util.Log
 import com.google.android.gms.location.FusedLocationProviderClient
@@ -22,12 +23,17 @@ import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.IOException
 
-/** Foreground service that logs the position every second, independent of the UI. */
+/** Foreground service that saves the position every second, independent of the UI. */
 class LocationService : Service() {
 
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var wakeLock: PowerManager.WakeLock
+    private lateinit var csvLogger: CsvLogger
+
+    /** Location callbacks run here, to keep file access off the main thread. */
+    private val locationThread = HandlerThread("location")
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
@@ -38,12 +44,32 @@ class LocationService : Service() {
                         "accuracy=${location.accuracy}m altitude=${location.altitude}m " +
                         "speed=${location.speed}m/s time=${location.time}"
                 )
+                save(location)
             }
+        }
+    }
+
+    private fun save(location: Location) {
+        try {
+            csvLogger.append(
+                timeMillis = System.currentTimeMillis(),
+                latitude = location.latitude,
+                longitude = location.longitude,
+                altitude = if (location.hasAltitude()) location.altitude else null,
+                accuracy = if (location.hasAccuracy()) location.accuracy else null,
+                velocity = if (location.hasSpeed()) location.speed else null
+            )
+        } catch (e: IOException) {
+            // Keep running, so logging continues once e.g. storage space is available again.
+            Log.e(TAG, "Could not save location", e)
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        // App-specific external storage: needs no permission and is readable with adb.
+        csvLogger = CsvLogger(getExternalFilesDir(null) ?: filesDir)
+        locationThread.start()
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         // Keeps the CPU awake so updates still arrive every second with the screen off.
         wakeLock = getSystemService(PowerManager::class.java)
@@ -79,7 +105,7 @@ class LocationService : Service() {
             .setMinUpdateIntervalMillis(INTERVAL_MS)
             .build()
         fusedLocationClient
-            .requestLocationUpdates(request, locationCallback, Looper.getMainLooper())
+            .requestLocationUpdates(request, locationCallback, locationThread.looper)
             .addOnFailureListener { e ->
                 Log.e(TAG, "Requesting location updates failed", e)
                 stopSelf()
@@ -91,6 +117,7 @@ class LocationService : Service() {
 
     override fun onDestroy() {
         fusedLocationClient.removeLocationUpdates(locationCallback)
+        locationThread.quitSafely()
         if (wakeLock.isHeld) wakeLock.release()
         _isRunning.value = false
         Log.i(TAG, "Location logging stopped")
