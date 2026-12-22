@@ -23,6 +23,7 @@ import com.google.android.gms.location.Priority
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.FileNotFoundException
 import java.io.IOException
 
 /** Foreground service that saves the position every second, independent of the UI. */
@@ -31,6 +32,7 @@ class LocationService : Service() {
     private lateinit var fusedLocationClient: FusedLocationProviderClient
     private lateinit var wakeLock: PowerManager.WakeLock
     private lateinit var csvLogger: CsvLogger
+    private lateinit var exclusions: List<Exclusion>
 
     /** Location callbacks run here, to keep file access off the main thread. */
     private val locationThread = HandlerThread("location")
@@ -38,6 +40,10 @@ class LocationService : Service() {
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
             for (location in result.locations) {
+                if (exclusions.any { it.contains(location.latitude, location.longitude) }) {
+                    Log.i(TAG, "Location discarded: inside an exclusion")
+                    continue
+                }
                 Log.i(
                     TAG,
                     "lat=${location.latitude} lon=${location.longitude} " +
@@ -65,10 +71,18 @@ class LocationService : Service() {
         }
     }
 
+    private fun loadExclusions(): List<Exclusion> = try {
+        Exclusion.parse(assets.open(Exclusion.ASSET_NAME).bufferedReader().use { it.readText() })
+    } catch (e: FileNotFoundException) {
+        Log.w(TAG, "No ${Exclusion.ASSET_NAME} in this build, all positions are saved")
+        emptyList()
+    }
+
     override fun onCreate() {
         super.onCreate()
         // App-specific external storage: needs no permission and is readable with adb.
         csvLogger = CsvLogger(getExternalFilesDir(null) ?: filesDir)
+        exclusions = loadExclusions()
         locationThread.start()
         fusedLocationClient = LocationServices.getFusedLocationProviderClient(this)
         // Keeps the CPU awake so updates still arrive every second with the screen off.
